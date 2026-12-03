@@ -20,6 +20,7 @@ change is meant for upstream, except the fork-only files listed below.
 | `upstream/uncovered-mutants` | The full report lists each mutant the covered-lines filter removed in `uncoveredMutants`, with its file and line. An argument of a parameter attribute, such as `Mandatory = $true`, counts as covered when a line of its function's body ran. ModuleVersion 0.10.0. Based on `main` at `240b644` (0.9.3, not yet released upstream). | PR [#328](https://github.com/Fortigi/PSMutant/pull/328) |
 | `upstream/failed-block-errors` | A run that fails with no failed test, such as a failed `AfterAll` or a TestDrive that Pester could not remove, says what failed. The worker green refusal gives one line of each error that Pester kept on a block or a test file, and a `Killed` row with an empty `KilledBy` carries them in the optional field `KilledByError`. Since commit `2de2bfb`, which PR #330 does not hold yet, the refusal also gives the first line of the error of each failed test. ModuleVersion 0.10.0. Based on `main` at `240b644`. | PR [#330](https://github.com/Fortigi/PSMutant/pull/330), for issue [#329](https://github.com/Fortigi/PSMutant/issues/329) |
 | `upstream/worker-death` | A worker start that fails by accident, or a sandbox file that another process holds, no longer stops the run. The write of a mutant and each restore of the sandbox wait while another process holds the file (Windows errors 32 and 33), 300 times 100 ms apart. A new worker process is started again, up to 3 times, when the first one ended during its start, or when it opened its runspace without a debugger. The second case is a race of the PowerShell client, and the process lives on; `quindos` has it since `v0.10.0-quindos.6`. ModuleVersion 0.10.0. Based on `main` at `240b644`. | PR [#333](https://github.com/Fortigi/PSMutant/pull/333), for issue [#332](https://github.com/Fortigi/PSMutant/issues/332) |
+| `upstream/baseline-per-file` | The baseline gives each test file a Pester run of its own, in a runspace of its own. PowerShell clears its cache of compiled script files at about 1024 entries, and a line breakpoint does not bind to a compile made after the clear, so in one run over all test files the lines of a later test file read as not run. The covered lines of all runs are joined, and the baseline is green when every run is. `quindos` has it since `v0.10.0-quindos.8`. ModuleVersion 0.10.0. Based on `main` at `240b644`. | Not filed yet |
 
 Each commit on a topic branch ends its subject with its upstream issue, as `(#309)`, the form
 that upstream uses. When a pull request merges, remove its branch from this table and from the
@@ -44,7 +45,7 @@ git remote add upstream https://github.com/Fortigi/PSMutant.git   # once
 git fetch upstream
 old_main=$(git rev-parse main)
 git checkout main && git merge --ff-only upstream/main
-for b in upstream/changed-lines upstream/uncovered-mutants upstream/failed-block-errors upstream/worker-death; do
+for b in upstream/changed-lines upstream/uncovered-mutants upstream/failed-block-errors upstream/worker-death upstream/baseline-per-file; do
   git rebase main "$b"
 done
 git rebase --onto main "$old_main" quindos   # replays topic commits + fork-only commits
