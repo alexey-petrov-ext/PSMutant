@@ -50,6 +50,7 @@
 - A suite that fails only in a worker gives the error of each failed test.
 - A kill that no test made says what failed.
 - A worker process that ends, or that starts without a debugger, no longer stops the run.
+- A line that a test ran is no longer dropped as uncovered in a large suite.
 
 Full release notes: https://github.com/Fortigi/PSMutant/releases/tag/v0.10.0'
         }
