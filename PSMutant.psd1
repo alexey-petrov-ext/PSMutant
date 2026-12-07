@@ -52,6 +52,7 @@
 - A worker process that ends, or that starts without a debugger, no longer stops the run.
 - A line that a test ran is no longer dropped as uncovered in a large suite.
 - The baseline runs its test files side by side when workers is above one.
+- The check before the first mutant runs each covering suite in one worker, not in all of them.
 
 Full release notes: https://github.com/Fortigi/PSMutant/releases/tag/v0.10.0'
         }
