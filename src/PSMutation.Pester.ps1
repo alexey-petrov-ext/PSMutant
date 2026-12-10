@@ -684,7 +684,9 @@ function Invoke-PSMutationChild {
     $own = $sandboxRoot.TrimEnd('\', '/') + [System.IO.Path]::DirectorySeparatorChar
     Get-Module | Where-Object { $_.Path -and $_.Path.StartsWith($own, [System.StringComparison]::OrdinalIgnoreCase) } |
         Remove-Module -Force
-    $c = New-PesterConfiguration
+    # Set-PSMutationTestRegistryOff, spelled out as a section of the hashtable: a Pester without the
+    # setting (5.2.2) ignores a section that it does not know, so the worker needs no branch for it.
+    $c = New-PesterConfiguration -Hashtable @{ TestRegistry = @{ Enabled = $false } }
     $c.Run.Path = $tests
     $c.Run.PassThru = $true
     $c.Output.Verbosity = 'None'
@@ -693,8 +695,6 @@ function Invoke-PSMutationChild {
     # property rather than an `if` on it: it runs once where the Pester has CIFormat and never on
     # 5.2.2, and an `if` here could only be tested on a Pester the suite does not load.
     foreach ($ciFormat in $c.Output.PSObject.Properties['CIFormat']) { $ciFormat.Value = 'None' }
-    # Set-PSMutationTestRegistryOff, spelled out for the same reason and in the same form.
-    foreach ($testRegistry in $c.PSObject.Properties['TestRegistry']) { $testRegistry.Value.Enabled = $false }
     # Escaped: a filter is a -like pattern, and a test named with a bracket matches nothing
     # unescaped. Matched against the UNEXPANDED name, so a -ForEach test runs every case.
     $c.Filter.FullName = [string[]]@(foreach ($f in $filter) { [WildcardPattern]::Escape($f) })
