@@ -797,6 +797,37 @@ Describe 'a worker in a process of its own (#256)' {
         }
     }
 
+    It 'takes the processes that its tests started with it when it is ended, and no other process' {
+        # A mutant can make a test start processes that never end, such as a test runner that
+        # starts itself again. Ended alone, the worker left them running, and they held the output
+        # pipe of the run open after the run had ended.
+        $pwsh = Join-Path $PSHOME ($IsWindows ? 'pwsh.exe' : 'pwsh')
+        $sleep = '-NoLogo', '-NoProfile', '-NonInteractive', '-Command', 'Start-Sleep -Seconds 300'
+        $shell = Get-PSMutationWarmShell -WorkerId 26 -Process
+        $shell.Commands.Clear()
+        [void]$shell.AddScript('param($pwsh, $sleep) (Start-Process -FilePath $pwsh -ArgumentList $sleep -PassThru -NoNewWindow).Id; [System.Threading.Thread]::Sleep(60000)').
+            AddParameter('pwsh', $pwsh).AddParameter('sleep', $sleep)
+        # Read while it runs, for the id of the child. The input is closed, or this process would
+        # wait for it when it exits.
+        $noInput = [System.Management.Automation.PSDataCollection[psobject]]::new()
+        $noInput.Complete()
+        $output = [System.Management.Automation.PSDataCollection[psobject]]::new()
+        $null = $shell.BeginInvoke($noInput, $output)
+        $sw = [System.Diagnostics.Stopwatch]::StartNew()
+        while ($output.Count -eq 0 -and $sw.Elapsed.TotalSeconds -lt 30) { Start-Sleep -Milliseconds 100 }
+        $child = Get-Process -Id $output[0]
+        # Started by this process, beside the worker: not one of the worker's own.
+        $other = Start-Process -FilePath $pwsh -ArgumentList $sleep -PassThru -NoNewWindow
+        try {
+            Stop-PSMutationWarmRunspace -WorkerId 26
+            Should-BeTrue -Actual $child.WaitForExit(5000)
+            Should-BeFalse -Actual $other.HasExited
+        }
+        finally {
+            Stop-Process -InputObject $child, $other -Force -ErrorAction Ignore
+        }
+    }
+
     It 'knows when its process died, and closes it without waiting on the dead runspace' {
         $shell = Get-PSMutationWarmShell -WorkerId 23 -Process
         $proc = $script:PSMutationWarmProcess[23].Process

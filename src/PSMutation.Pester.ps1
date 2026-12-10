@@ -306,8 +306,14 @@ function Close-PSMutationWorkerProcess {
     if (-not $script:PSMutationWarmProcess.ContainsKey($WorkerId)) { return }
     $worker = $script:PSMutationWarmProcess[$WorkerId]
     $script:PSMutationWarmProcess.Remove($WorkerId)
-    # Ended, not asked to end: a worker stuck in a blocking call does not answer a request.
-    Stop-Process -InputObject $worker.Process -Force -ErrorAction Ignore
+    # Ended, not asked to end: a worker stuck in a blocking call does not answer a request. Ended
+    # with each process that its tests started, and with theirs: a mutant can make a test start
+    # processes that never end, such as a test runner that starts itself again, and with the worker
+    # alone ended they ran on and held the outputs that the caller reads. The tree is the worker's
+    # own: .NET walks it down from the worker by parent id, and on Windows also checks that each
+    # child started after its parent, so a reused id reaches no other process. It does not throw
+    # for a worker that has exited.
+    $worker.Process.Kill($true)
     # Best effort, and not waited for. On Unix an open file can be removed anyway; on Windows
     # Start-Process keeps the redirected files open in THIS process until a garbage collection
     # releases them -- measured -- so waiting for the worker to exit would not make them removable.

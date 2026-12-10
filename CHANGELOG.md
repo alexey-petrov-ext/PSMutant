@@ -1,3 +1,17 @@
+## [0.10.0] - 2026-12-10
+
+### For consumers
+
+**A worker process that is ended takes the processes that its tests started with it.** With
+`workers` above one, PSMutant ends a worker process after a timeout, after a crash and when the run
+ends. It ended the worker alone, so each process that a test had started, and each process that
+those started, ran on. A mutant can make a test start processes that never end, such as a test of a
+test runner that, with its filter mutated away, runs every suite again, each of which starts the
+runner again. Those processes kept the machine busy, and they held the standard output of the run
+open, so a caller that reads that output, such as a CI step, waited after PSMutant had printed its
+report until its own time limit ended it. PSMutant now ends the worker together with its
+descendants, and no other process.
+
 ## [0.9.3] - 2026-11-09
 
 ### For consumers
