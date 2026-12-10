@@ -39,6 +39,8 @@ The two earlier topics are upstream now: `upstream/measured-deadline` merged as
 - `fork/New-PSMutantForkPackage.ps1`: writes the release zip and its `.sha256` file.
 - `Prerelease` in `PSMutant.psd1`, so that a fork build does not pass for the gallery release of
   the same `ModuleVersion`.
+- `timeout-minutes: 90` of the job `gates` in `.github/workflows/ci.yml`, in place of 60. The
+  self-mutation of `quindos` holds every topic branch, and its Linux leg takes 47 to 50 minutes.
 
 ## Updating from upstream
 
