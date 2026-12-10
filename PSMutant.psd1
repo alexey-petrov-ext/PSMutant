@@ -53,6 +53,7 @@
 - A line that a test ran is no longer dropped as uncovered in a large suite.
 - The baseline runs its test files side by side when workers is above one.
 - The check before the first mutant runs each covering suite in one worker, not in all of them.
+- A worker process that is ended takes the processes that its tests started with it.
 
 Full release notes: https://github.com/Fortigi/PSMutant/releases/tag/v0.10.0'
         }
