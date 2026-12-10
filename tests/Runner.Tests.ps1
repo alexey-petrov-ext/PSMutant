@@ -3156,24 +3156,38 @@ Describe 'a mutant that ends its worker process (#256)' {
     }
 
     It 'is scored Killed, and the run goes on, when another process holds its file for a moment after the worker ended' {
-        # The worker starts a process that opens the mutated file without write sharing, as a child
-        # process of a test can, and then ends. On Windows the restore of the file then fails until
-        # that process lets go. Measured on a run with four workers: the failed restore stopped the
-        # run after 92 mutants. Elsewhere an open file can be written, and the run is the same.
+        # A process opens the mutated file without write sharing, such as a virus scanner, and the
+        # worker then ends. On Windows the restore of the file then fails until that process lets
+        # go. Measured on a run with four workers: the failed restore stopped the run after 92
+        # mutants. Elsewhere an open file can be written, and the run is the same. The holder is
+        # started here and not by the worker, because an ended worker takes its own descendants
+        # with it.
         $holder = Join-Path $TestDrive 'hold.ps1'
         Set-Content -LiteralPath $holder -Value @'
-param($File, $Marker)
-$h = [System.IO.File]::Open($File, 'Open', 'Read', 'Read')
-Set-Content -LiteralPath $Marker -Value 'held'
-Start-Sleep -Milliseconds 1500
-$h.Dispose()
+param([string]$Paths)
+$sw = [System.Diagnostics.Stopwatch]::StartNew()
+while ($sw.Elapsed.TotalSeconds -lt 60) {
+    foreach ($f in $Paths -split ',') {
+        # Read with write sharing, so that the look itself never holds up a write of the run.
+        $text = try { $s = [System.IO.StreamReader]::new([System.IO.File]::Open($f, 'Open', 'Read', 'ReadWrite')); $s.ReadToEnd(); $s.Dispose() } catch { '' }
+        if ($text -match 'HOLD') {
+            $h = [System.IO.File]::Open($f, 'Open', 'Read', 'Read')
+            Set-Content -LiteralPath (Join-Path (Split-Path -Parent (Split-Path -Parent $f)) 'held') -Value 'held'
+            Start-Sleep -Milliseconds 1500
+            $h.Dispose()
+            exit
+        }
+    }
+    Start-Sleep -Milliseconds 20
+}
 '@
-        $script:holderScript = $holder
+        $files = foreach ($r in $script:crashPrimary, $script:crashSecond) { Join-Path $r 'src/a.ps1' }
+        $holderProcess = Start-Process -FilePath (Join-Path $PSHOME 'pwsh') -NoNewWindow -PassThru `
+            -ArgumentList '-NoLogo', '-NoProfile', '-NonInteractive', '-File', $holder, '-Paths', ($files -join ',')
         Mock Get-PSMutationWarmPesterScript {
-            ('param($tests, $recordAllKillers, $sandboxRoot) $f = Join-Path $sandboxRoot "src/a.ps1"; if ((Get-Content -Raw -LiteralPath $f) -match "HOLD") { ' +
-                '$m = Join-Path $sandboxRoot "held"; Start-Process -FilePath (Join-Path $PSHOME "pwsh") -NoNewWindow -ArgumentList "-NoLogo", "-NoProfile", "-NonInteractive", "-File", "HOLDER", $f, $m; ' +
-                'while (-not (Test-Path -LiteralPath $m)) { Start-Sleep -Milliseconds 20 }; [System.Environment]::Exit(3) }; ' +
-                '[pscustomobject]@{ Result = "Passed"; Ran = 1; Killers = @() }').Replace('HOLDER', $script:holderScript)
+            'param($tests, $recordAllKillers, $sandboxRoot) if ((Get-Content -Raw -LiteralPath (Join-Path $sandboxRoot "src/a.ps1")) -match "HOLD") { ' +
+                '$m = Join-Path $sandboxRoot "held"; while (-not (Test-Path -LiteralPath $m)) { Start-Sleep -Milliseconds 20 }; [System.Environment]::Exit(3) }; ' +
+                '[pscustomobject]@{ Result = "Passed"; Ran = 1; Killers = @() }'
         }
         Mock Start-Sleep { [System.Threading.Thread]::Sleep($Milliseconds) }
         $file = Join-Path $script:crashPrimary 'src/a.ps1'
@@ -3181,9 +3195,12 @@ $h.Dispose()
             [pscustomobject]@{ Id = $_; Function = 'F'; File = $file; Line = 1; Operator = 'NumberLiteral'
                 Description = "m$_"; StartOffset = 13; EndOffset = 14; Mutated = (($_ -eq 2) ? 'HOLD' : '2') }
         }
-        $rows = Invoke-PSMutationLoop -TimeoutRule ([pscustomobject]@{ Factor = 4; Floor = 15 }) -Sink ([System.Collections.Generic.List[object]]::new()) `
-            -Candidates $cands -TestsByFile @{} -AllTests @((Join-Path $script:crashPrimary 'a.Tests.ps1')) -TimeoutSeconds 60 `
-            -SandboxRoot $script:crashPrimary -WorkerSandbox @($script:crashSecond) -Quiet
+        try {
+            $rows = Invoke-PSMutationLoop -TimeoutRule ([pscustomobject]@{ Factor = 4; Floor = 15 }) -Sink ([System.Collections.Generic.List[object]]::new()) `
+                -Candidates $cands -TestsByFile @{} -AllTests @((Join-Path $script:crashPrimary 'a.Tests.ps1')) -TimeoutSeconds 60 `
+                -SandboxRoot $script:crashPrimary -WorkerSandbox @($script:crashSecond) -Quiet
+        }
+        finally { Stop-Process -InputObject $holderProcess -Force -ErrorAction Ignore }
         # Joined, because Should-BeCollection does not compare the order.
         @($rows | ForEach-Object { $_.Status }) -join ',' | Should-Be 'Survived,Killed,Survived,Survived'
         foreach ($r in $script:crashPrimary, $script:crashSecond) {
