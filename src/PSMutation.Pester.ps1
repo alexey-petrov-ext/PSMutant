@@ -156,6 +156,7 @@ $c = New-PesterConfiguration
 $c.Run.Path = $tests
 $c.Run.PassThru = $true
 $c.Output.Verbosity = 'None'
+foreach ($testRegistry in $c.PSObject.Properties['TestRegistry']) { $testRegistry.Value.Enabled = $false }
 if ($c.Run.PSObject.Properties['SkipRemainingOnFailure']) { $c.Run.SkipRemainingOnFailure = 'Run' }
 (Invoke-Pester -Configuration $c).Result
 '@
@@ -628,6 +629,8 @@ function Invoke-PSMutationChild {
     # property rather than an `if` on it: it runs once where the Pester has CIFormat and never on
     # 5.2.2, and an `if` here could only be tested on a Pester the suite does not load.
     foreach ($ciFormat in $c.Output.PSObject.Properties['CIFormat']) { $ciFormat.Value = 'None' }
+    # Set-PSMutationTestRegistryOff, spelled out for the same reason and in the same form.
+    foreach ($testRegistry in $c.PSObject.Properties['TestRegistry']) { $testRegistry.Value.Enabled = $false }
     # Escaped: a filter is a -like pattern, and a test named with a bracket matches nothing
     # unescaped. Matched against the UNEXPANDED name, so a -ForEach test runs every case.
     $c.Filter.FullName = [string[]]@(foreach ($f in $filter) { [WildcardPattern]::Escape($f) })

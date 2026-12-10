@@ -154,6 +154,13 @@ Describe 'Get-PSMutationSuiteDependency' {
         Should-Invoke Invoke-Pester -Exactly 1 -ParameterFilter { $Configuration.Output.CIFormat.Value -eq 'None' }
     }
 
+    It 'runs the suite with the Pester test registry off' {
+        Mock Invoke-Pester { throw 'stopped after the configuration was read' }
+        { Get-PSMutationSuiteDependency -Suite @('t.Tests.ps1') -Source @('src/a.ps1') -SandboxRoot ([System.IO.Path]::GetTempPath()) } |
+            Should-Throw -ExceptionMessage 'stopped after the configuration was read'
+        Should-Invoke Invoke-Pester -Exactly 1 -ParameterFilter { $Configuration.TestRegistry.Enabled.Value -eq $false }
+    }
+
     It 'runs nothing when there is no source to measure' {
         Mock Invoke-Pester { throw 'must not run' }
         @(Get-PSMutationSuiteDependency -Suite @('t.Tests.ps1') -Source @() -SandboxRoot ([System.IO.Path]::GetTempPath())).Count | Should-Be 0

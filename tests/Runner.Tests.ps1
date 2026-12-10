@@ -674,6 +674,23 @@ Describe 'Invoke-PSMutationBaseline' {
         Should-Invoke Invoke-PSMutationIsolatedPester -Exactly 1 -ParameterFilter { $Configuration.Output.CIFormat.Value -eq 'None' }
     }
 
+    It 'runs the suite with the Pester test registry off' {
+        Mock Invoke-PSMutationIsolatedPester { [pscustomobject]@{ Result = 'Passed'; CodeCoverage = $null } }
+        Invoke-PSMutationBaseline -TestPath @('tests') -MutateFiles @($script:fixture) -SandboxRoot $script:coverageDir | Out-Null
+        Should-Invoke Invoke-PSMutationIsolatedPester -Exactly 1 -ParameterFilter { $Configuration.TestRegistry.Enabled.Value -eq $false }
+    }
+
+    It 'turns the test registry off where the Pester has the setting, and adds nothing where it does not' {
+        # Both arms against stand-ins: every Pester CI installs for the suite has TestRegistry, so
+        # the false arm would otherwise never run. Pester 5.2.2 does not have it.
+        $new = [pscustomobject]@{ TestRegistry = [pscustomobject]@{ Enabled = $true } }
+        Set-PSMutationTestRegistryOff -Configuration $new
+        $new.TestRegistry.Enabled | Should-BeFalse
+        $old = [pscustomobject]@{ Run = [pscustomobject]@{ PassThru = $true } }
+        Set-PSMutationTestRegistryOff -Configuration $old
+        $old.PSObject.Properties['TestRegistry'] | Should-BeNull
+    }
+
     It 'turns CI output off where the Pester has the setting, and adds nothing where it does not' {
         # Both arms against stand-ins: every Pester CI installs for the suite has CIFormat, so the
         # false arm would otherwise never run. Pester 5.2.2 does not have it (measured).

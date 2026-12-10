@@ -244,6 +244,30 @@ Describe 'Get-PSMutationBoundedPesterScript' {
         $script | Should-BeLikeString '*-ErrorAction Stop*'
         $script | Should-NotBeLikeString '*Import-Module Pester*'
     }
+
+    It 'runs the suite with the test registry off where the Pester has it, and adds nothing where it does not' -ForEach @(
+        @{ Registry = 'TestRegistry = [pscustomobject]@{ Enabled = $true }'; Expected = 'False' }
+        @{ Registry = ''; Expected = 'no setting' }
+    ) {
+        # In a runspace of its own, as a child runs it, against a stand-in Pester whose
+        # Invoke-Pester answers the configuration it was given. Pester 5.2.2 has no TestRegistry.
+        $fake = Join-Path $TestDrive "fake-$([System.Guid]::NewGuid().ToString('N')).psm1"
+        Set-Content -LiteralPath $fake -Value @"
+function New-PesterConfiguration {
+    [pscustomobject]@{ Run = [pscustomobject]@{ Path = `$null; PassThru = `$false }; Output = [pscustomobject]@{ Verbosity = 'Normal' }; $Registry }
+}
+function Invoke-Pester { param(`$Configuration) [pscustomobject]@{ Result = `$Configuration } }
+"@
+        $shell = [powershell]::Create()
+        try {
+            $null = $shell.AddScript((Get-PSMutationBoundedPesterScript)).AddParameter('tests', @('a.Tests.ps1')).AddParameter('pester', $fake)
+            $configuration = @($shell.Invoke())[0]
+        }
+        finally { $shell.Dispose() }
+        $setting = $configuration.PSObject.Properties['TestRegistry']
+        $answer = $setting ? [string]$setting.Value.Enabled : 'no setting'
+        $answer | Should-Be $Expected
+    }
 }
 
 Describe 'Get-PSMutationRunspaceError' {
@@ -553,6 +577,12 @@ Describe 'fixture' {
         $out = & (Get-PSMutationWarmPesterScript) -tests @($fixture) -recordAllKillers $false -sandboxRoot $TestDrive
         $out.Result | Should-Be 'Passed'
         Should-Invoke Invoke-Pester -Exactly 1 -ParameterFilter { $Configuration.Output.CIFormat.Value -eq 'None' }
+    }
+
+    It 'runs the suite with the Pester test registry off' {
+        Mock Invoke-Pester { [pscustomobject]@{ Result = 'Passed'; PassedCount = 1; FailedCount = 0 } }
+        $null = & (Get-PSMutationWarmPesterScript) -tests @($fixture) -recordAllKillers $false -sandboxRoot $TestDrive
+        Should-Invoke Invoke-Pester -Exactly 1 -ParameterFilter { $Configuration.TestRegistry.Enabled.Value -eq $false }
     }
 }
 
