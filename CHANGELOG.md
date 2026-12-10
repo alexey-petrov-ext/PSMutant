@@ -113,6 +113,15 @@ open, so a caller that reads that output, such as a CI step, waited after PSMuta
 report until its own time limit ended it. PSMutant now ends the worker together with its
 descendants, and no other process.
 
+**PSMutant's own Pester runs no longer wait on the Pester test registry.** On Windows, Pester's
+test registry creates a key below `HKCU:\Software\Pester` for each run and removes it after, and
+every Pester process of the user writes below that key. On a computer whose key held about 1570
+empty leftover subkeys, each run waited 29 to 121 s on it, so a mutation run of 351 mutants took
+46.4 min, and 3.1 min with the test registry off, with the same verdicts. PSMutant now sets
+`TestRegistry.Enabled` to `$false` for the runs it starts: the baseline, each run of the tests of
+a mutant and the dependency measure of `-Incremental`, on every Pester that has the
+setting (5.3 and later). A suite that uses the `TestRegistry:` drive fails under PSMutant.
+
 ## [0.9.3] - 2026-11-09
 
 ### For consumers

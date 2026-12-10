@@ -50,6 +50,24 @@ function Set-PSMutationCiFormatOff {
     if ($Output.PSObject.Properties['CIFormat']) { $Output.CIFormat = 'None' }
 }
 
+function Set-PSMutationTestRegistryOff {
+    # Every Pester run this module starts runs with Pester's test registry off. On Windows the
+    # plugin creates a key below HKCU:\Software\Pester for each run and removes it after, and that
+    # key is shared by every Pester process of the user. Measured on a computer whose key held about
+    # 1570 empty leftover subkeys: each Invoke-Pester waited 29 to 121 s on it, and a run of 351
+    # mutants took 46.4 min with the plugin on and 3.1 min with it off, with the same verdicts.
+    # A suite that writes to TestRegistry: cannot run under this module.
+    #
+    # Feature-detected, as CIFormat is: TestRegistry arrived in Pester 5.3.0 (5.2.2 has no
+    # TestRegistryConfiguration), and assigning a property that is not there would fail the run.
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '',
+        Justification = 'Sets a field on an in-memory configuration object.')]
+    [OutputType([void])]
+    [CmdletBinding()]
+    param([Parameter(Mandatory)] $Configuration)
+    if ($Configuration.PSObject.Properties['TestRegistry']) { $Configuration.TestRegistry.Enabled = $false }
+}
+
 function New-PSMutationBaselineConfiguration {
     # The Pester configuration of one baseline run, over one test path. A new object for each run,
     # so that no run starts from what Pester left in the configuration of the run before it.
@@ -68,6 +86,7 @@ function New-PSMutationBaselineConfiguration {
     $cfg.Run.PassThru = $true
     $cfg.Output.Verbosity = 'None'
     Set-PSMutationCiFormatOff -Output $cfg.Output
+    Set-PSMutationTestRegistryOff -Configuration $cfg
     $cfg.CodeCoverage.Enabled = [bool]$Coverage
     $cfg.CodeCoverage.Path = $MutateFiles
     # Coverage is read from the RESULT OBJECT; this file is never opened. The path exists only
