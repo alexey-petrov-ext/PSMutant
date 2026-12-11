@@ -123,14 +123,10 @@ empty leftover subkeys, each run waited 29 to 121 s on it, so a mutation run of 
 a mutant and the dependency measure of `-Incremental`, on every Pester that has the
 setting (5.3 and later). A suite that uses the `TestRegistry:` drive fails under PSMutant.
 
-**The whole-run budget now stops a run also while a mutant hangs.** The budget of
-`runTimeoutSeconds` was checked only when the oldest mutant in flight gave its result. A mutant that
-hung within its own deadline held that check, and the scheduler slept until that deadline, so the
-run went on past its budget with no output, up to the deadline of that mutant. A CI job that sets
-the budget below its own time limit therefore still reached the limit, and ended with no result.
-The scheduler now also wakes at the end of the run's budget, and it checks the budget at the start
-of each turn. The run then fails as before, with the partial report written, and the message now
-names each mutant still in flight, with its file, its line and its seconds so far, such as
+**The whole-run budget now stops a run also while a mutant hangs.** `runTimeoutSeconds` was
+checked only when the oldest mutant in flight gave its result, so a mutant that hung within its own
+deadline held the run past its budget with no output. The scheduler now also wakes at the end of
+the budget and checks it on each turn, and the failure names each mutant still in flight, such as
 `In flight: src/a.ps1:7 (13s).`
 
 ## [0.9.3] - 2026-11-09
