@@ -774,6 +774,30 @@ function Get-PSMutationOverBudgetFault {
         'runTimeoutSeconds, or set it to 0 if something else already kills wedged runs.')
 }
 
+function Get-PSMutationInFlightText {
+    <#
+    .SYNOPSIS
+        The mutants still in flight, as a run stopped by its budget names them. Pure.
+    .DESCRIPTION
+        A run stopped while a mutant hangs records nothing after the mutant before it, because
+        mutants retire in candidate order. The names of the mutants in flight are then the one
+        place that says which mutant held the run. A proof job carries no mutant and is left out.
+    #>
+    [OutputType([string])]
+    [CmdletBinding()]
+    param(
+        # The slots of the schedule: an idle worker's slot is $null.
+        [Parameter(Mandatory)] [AllowEmptyCollection()] [AllowNull()] [object[]]$Job,
+        [Parameter(Mandatory)] [string]$SandboxRoot
+    )
+    $names = @(foreach ($j in @($Job | Where-Object { $_.Source })) {
+            '{0}:{1} ({2}s)' -f (ConvertFrom-PSMutationSandboxPath -Path $j.Source.File -SandboxRoot $SandboxRoot),
+            $j.Source.Line, [int]$j.Clock.Elapsed.TotalSeconds
+        })
+    if ($names.Count -eq 0) { return 'No mutant was in flight.' }
+    return "In flight: $($names -join ', ')."
+}
+
 function Get-PSMutationCoveringSuite {
     <#
     .SYNOPSIS
@@ -946,6 +970,9 @@ function Wait-PSMutationWorker {
     # A worker PROCESS that dies signals nothing its pipeline's handle carries (#256), so a run of
     # them looks again at least once a second rather than waiting out the dead job's deadline.
     if ($Context.Process) { $remaining += 1 }
+    # The run's own budget wakes it too. A mutant that hangs within its own deadline would else
+    # keep the scheduler asleep past the end of the run's budget, and the loop could not stop.
+    if ($Context.DeadlineSeconds -gt 0) { $remaining += $Context.DeadlineSeconds - $Context.RunClock.Elapsed.TotalSeconds }
     $budget = Get-PSMutationWaitBudget -TimeoutSeconds $Context.TimeoutSeconds -RemainingSeconds $remaining
     [void][System.Threading.WaitHandle]::WaitAny(
         [System.Threading.WaitHandle[]]@($jobs | ForEach-Object { $_.Async.AsyncWaitHandle }), $budget)
@@ -1335,6 +1362,26 @@ function Complete-PSMutationRetirement {
     }
 }
 
+function Assert-PSMutationRunBudget {
+    <#
+    .SYNOPSIS
+        Stop the run when it has outlived its wall-clock budget, also while nothing retires.
+    .DESCRIPTION
+        Retirement checks the budget only as a mutant retires, in candidate order. A mutant that
+        hangs within its own deadline retires nothing, and the mutants after it wait parked behind
+        it: measured on a consumer's run, 85 minutes passed with no line after the third of 33
+        mutants. So the loop asks again at the start of each turn, and names the mutants in flight,
+        which are the ones that held the run.
+    #>
+    [OutputType([void])]
+    [CmdletBinding()]
+    param([Parameter(Mandatory)] $Schedule, [Parameter(Mandatory)] $Context)
+    $fault = Get-PSMutationOverBudgetFault -ElapsedSeconds $Context.RunClock.Elapsed.TotalSeconds `
+        -DeadlineSeconds $Context.DeadlineSeconds -Index $Schedule.Retired -Total $Context.Total
+    if (-not $fault) { return }
+    throw "$fault $(Get-PSMutationInFlightText -Job @($Schedule.InFlight) -SandboxRoot $Context.SandboxRoot)"
+}
+
 function Get-PSMutationUsingModuleFault {
     # Each `using module <path>` in one file that names code inside the sandbox, as a fault line.
     # A bare name loads an installed module, which no mutant changes, and a path that resolves
@@ -1679,9 +1726,10 @@ function Invoke-PSMutationLoop {
         # second copy of the config's defaults, which nothing could tell from the first.
         [Parameter(Mandatory)] $TimeoutRule,
         # Wall-clock budget for the whole loop. Zero disables it. Checked as a mutant is RETIRED,
-        # never inside one, so the mutant it stops after has already had its file restored. Other
-        # workers may still be mid-flight with a file spliced -- their sandboxes are removed by
-        # the run's own finally, which is the same guarantee that covers a Ctrl-C.
+        # and at the start of each turn of the loop, because mutants retire in candidate order: one
+        # that hangs within its own deadline retires nothing, and the check at retirement never
+        # runs. Workers may still be mid-flight with a file spliced -- their sandboxes are removed
+        # by the run's own finally, which is the same guarantee that covers a Ctrl-C.
         [int]$DeadlineSeconds = 0
     )
     $roots = [string[]]@(@($SandboxRoot) + @($WorkerSandbox))
@@ -1704,6 +1752,7 @@ function Invoke-PSMutationLoop {
         InFlight = [object[]]::new($roots.Count); Parked = @{}; Next = 0; Retired = 0
     }
     while ($schedule.Retired -lt $context.Total) {
+        Assert-PSMutationRunBudget -Schedule $schedule -Context $context
         Start-PSMutationDispatch -Schedule $schedule -Context $context
         Wait-PSMutationWorker -Schedule $schedule -Context $context
         Complete-PSMutationSweep -Schedule $schedule -Context $context
