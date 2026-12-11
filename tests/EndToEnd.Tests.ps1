@@ -1702,8 +1702,12 @@ Describe 'Get-Step' {
 Describe 'a resumed run answers exactly what an uninterrupted one does' {
     # The promise -ResumeFrom makes. Its own fixture, because this suite is run in both
     # directions and a block that depends on another having run first is green one way and red
-    # the other -- and because the interruption has to be deterministic: the covering suite
-    # sleeps 900ms and the budget is 1s, so the run always stops partway rather than sometimes.
+    # the other -- and because the interruption has to be deterministic. The budget stops a run
+    # even while a mutant runs, so no sleep that every mutant pays can place the stop: the time of
+    # a mutant is the machine's, not the fixture's. While slow.flag exists, the covering suite
+    # counts the runs that see a mutated band.ps1 there and hangs from the second one on, so the
+    # stopped run always holds exactly the first mutant. The flag and the clean source sit outside
+    # the sandbox, by full path, which is the only way a worker's copy can reach them.
     BeforeAll {
         $script:rProj = Join-Path ([System.IO.Path]::GetTempPath()) "psmut-resume-e2e-$([System.Guid]::NewGuid().ToString('N'))"
         New-Item -ItemType Directory -Path (Join-Path $script:rProj 'src') -Force | Out-Null
@@ -1716,14 +1720,24 @@ function Get-Band {
     return 'low'
 }
 '@ | Set-Content (Join-Path $script:rProj 'src/band.ps1') -Encoding utf8
-        @'
-BeforeAll { . (Join-Path (Split-Path -Parent $PSScriptRoot) 'src' 'band.ps1'); Start-Sleep -Milliseconds 900 }
+        $script:rFlag = Join-Path $script:rProj 'slow.flag'
+        $quoted = { "'" + ($args[0] -replace "'", "''") + "'" }
+        (@'
+BeforeAll {
+    $source = Join-Path (Split-Path -Parent $PSScriptRoot) 'src' 'band.ps1'
+    . $source
+    if ((Test-Path -LiteralPath <FLAG>) -and (Get-Content -LiteralPath $source -Raw) -ne (Get-Content -LiteralPath <CLEAN> -Raw)) {
+        Add-Content -LiteralPath <FLAG> -Value 'mutant'
+        if (@(Get-Content -LiteralPath <FLAG>).Count -gt 1) { Start-Sleep -Seconds 120 }
+    }
+}
 Describe 'Get-Band' {
     It 'is high above a hundred' { Get-Band 500 | Should -Be 'high' }
     It 'is mid above ten' { Get-Band 50 | Should -Be 'mid' }
     It 'is low otherwise' { Get-Band 1 | Should -Be 'low' }
 }
-'@ | Set-Content (Join-Path $script:rProj 'tests/band.Tests.ps1') -Encoding utf8
+'@).Replace('<FLAG>', (& $quoted $script:rFlag)).Replace('<CLEAN>', (& $quoted (Join-Path $script:rProj 'src/band.ps1'))) |
+            Set-Content (Join-Path $script:rProj 'tests/band.Tests.ps1') -Encoding utf8
 
         function script:WriteResumeConfig {
             param([string]$Name, $RunTimeout)
@@ -1739,9 +1753,12 @@ Describe 'Get-Band' {
             return $p
         }
 
-        # 1. A run stopped by its own wall-clock budget, leaving a partial report.
-        try { Invoke-PSMutation -ConfigFile (script:WriteResumeConfig -Name 'stop' -RunTimeout 1) -SourceRoot $script:rProj -Quiet | Out-Null }
+        # 1. A run stopped by its own wall-clock budget, leaving a partial report. The budget is
+        # the time the first mutant may take; the second hangs past it.
+        New-Item -ItemType File -Path $script:rFlag | Out-Null
+        try { Invoke-PSMutation -ConfigFile (script:WriteResumeConfig -Name 'stop' -RunTimeout 15) -SourceRoot $script:rProj -Quiet | Out-Null }
         catch { Write-Verbose "expected: $($_.Exception.Message)" }
+        Remove-Item -LiteralPath $script:rFlag
         $script:partial = Get-Content (Join-Path $script:rProj 'reports/stop.json') -Raw | ConvertFrom-Json
         Copy-Item (Join-Path $script:rProj 'reports/stop.json') (Join-Path $script:rProj 'carried.json')
 

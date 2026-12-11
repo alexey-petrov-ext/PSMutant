@@ -2490,6 +2490,71 @@ Describe 'the loop is bounded as a whole' {
             -TimeoutSeconds 5 -SandboxRoot $TestDrive -Quiet -DeadlineSeconds 0
         $r.Count | Should-Be 2
     }
+
+    It 'stops at its budget while a mutant hangs within its own deadline, and names that mutant' {
+        # Mutants retire in candidate order, so a mutant that hangs retires nothing, and the check
+        # at retirement never runs. Measured on a consumer's run: 85 minutes with no line after
+        # the third of 33 mutants. This mutant's own deadline is 5s, so without the check at each
+        # turn the run would stop only when that deadline cut the mutant off.
+        Mock Start-PSMutantEvaluation {
+            $job = StubJob -Source $Source -Index $Index -WorkerId $WorkerId -Completed $false -TimeoutSeconds 5
+            $job.Clock = [System.Diagnostics.Stopwatch]::StartNew()
+            $job
+        }
+        Mock Complete-PSMutantEvaluation { [pscustomobject]@{ Status = 'TimedOut'; Killers = @() } }
+        $sw = [System.Diagnostics.Stopwatch]::StartNew()
+        { Invoke-PSMutationLoop -TimeoutRule ([pscustomobject]@{ Factor = 4; Floor = 15 }) -Sink ([System.Collections.Generic.List[object]]::new()) `
+                -Candidates @($script:dCand) -TestsByFile @{} -AllTests @('t.ps1') `
+                -TimeoutSeconds 5 -SandboxRoot $TestDrive -Quiet -DeadlineSeconds 1 } |
+            Should-Throw -ExceptionMessage '*after 0 of 1 mutant(s)*In flight: d.ps1:1 (*s).'
+        $sw.Elapsed.TotalSeconds | Should-BeLessThan 4
+    }
+}
+
+Describe 'Get-PSMutationInFlightText' {
+    BeforeAll {
+        $script:flightRoot = Join-Path $TestDrive 'flight'
+        # A proof job carries the names of the tests it proves and no mutant.
+        $script:proofJob = [pscustomobject]@{ Proof = @('t'); WorkerId = 2; Clock = [pscustomobject]@{ Elapsed = [timespan]::FromSeconds(3) } }
+    }
+
+    It 'names each mutant in flight by its file, its line and its seconds, in the order of the slots' {
+        $a = StubJob -Source ([pscustomobject]@{ File = (Join-Path $script:flightRoot 'src/a.ps1'); Line = 7 }) -Seconds 12.6
+        $b = StubJob -Source ([pscustomobject]@{ File = (Join-Path $script:flightRoot 'b.ps1'); Line = 30 }) -Seconds 2
+        Get-PSMutationInFlightText -Job @($a, $null, $script:proofJob, $b) -SandboxRoot $script:flightRoot |
+            Should-Be 'In flight: src/a.ps1:7 (13s), b.ps1:30 (2s).'
+    }
+
+    It 'says that no mutant was in flight when each slot is idle or proves tests' {
+        Get-PSMutationInFlightText -Job @($null, $script:proofJob) -SandboxRoot $script:flightRoot |
+            Should-Be 'No mutant was in flight.'
+    }
+}
+
+Describe 'Assert-PSMutationRunBudget' {
+    BeforeAll {
+        function BudgetContext {
+            param([double]$Elapsed)
+            return [pscustomobject]@{
+                RunClock = [pscustomobject]@{ Elapsed = [timespan]::FromSeconds($Elapsed) }
+                DeadlineSeconds = 10; Total = 5; SandboxRoot = $TestDrive
+            }
+        }
+        $script:hungJob = StubJob -Source ([pscustomobject]@{ File = (Join-Path $TestDrive 'h.ps1'); Line = 4 }) -Seconds 600
+    }
+
+    It 'lets a run within its budget go on' {
+        # No Should-NotThrow in Pester 6: an exception here fails the test by itself, and the
+        # output is asserted empty because the check returns nothing.
+        Assert-PSMutationRunBudget -Schedule ([pscustomobject]@{ InFlight = [object[]]@($script:hungJob); Retired = 2 }) `
+            -Context (BudgetContext -Elapsed 9) | Should-BeNull
+    }
+
+    It 'stops a run past its budget, and names how far it got and the mutants in flight' {
+        { Assert-PSMutationRunBudget -Schedule ([pscustomobject]@{ InFlight = [object[]]@($null, $script:hungJob); Retired = 2 }) `
+                -Context (BudgetContext -Elapsed 11) } |
+            Should-Throw -ExceptionMessage '*budget of 10s after 2 of 5 mutant(s)*In flight: h.ps1:4 (600s).'
+    }
 }
 
 Describe 'the run bounds at their boundaries' {
@@ -3545,8 +3610,24 @@ Describe 'Wait-PSMutationWorker wakes for the soonest OWN deadline (#253)' {
         $job = StubJob -Source ([pscustomobject]@{ File = $script:stubFile }) -Completed $false -Seconds 0.5 -TimeoutSeconds 2
         $sw = [System.Diagnostics.Stopwatch]::StartNew()
         Wait-PSMutationWorker -Schedule ([pscustomobject]@{ InFlight = [object[]]@($job) }) `
-            -Context ([pscustomobject]@{ TimeoutSeconds = 30; Process = $false })
+            -Context ([pscustomobject]@{ TimeoutSeconds = 30; Process = $false; DeadlineSeconds = 0
+                    RunClock = [System.Diagnostics.Stopwatch]::StartNew()
+                })
         $sw.Elapsed.TotalSeconds | Should-BeGreaterThan 1.3
+    }
+
+    It 'looks again when the run''s budget runs out before the mutant''s own deadline' {
+        # 1.5s into a run budget of 2s, with 29s left of the mutant's own deadline: the scheduler
+        # must be back in about half a second for the budget to stop the run, not in 29 -- or in
+        # 3.5, which adding the elapsed time instead of taking it away would give.
+        $job = StubJob -Source ([pscustomobject]@{ File = $script:stubFile }) -Completed $false -Seconds 1 -TimeoutSeconds 30
+        $sw = [System.Diagnostics.Stopwatch]::StartNew()
+        Wait-PSMutationWorker -Schedule ([pscustomobject]@{ InFlight = [object[]]@($job) }) `
+            -Context ([pscustomobject]@{ TimeoutSeconds = 30; Process = $false; DeadlineSeconds = 2
+                RunClock = [pscustomobject]@{ Elapsed = [timespan]::FromSeconds(1.5) }
+            })
+        $sw.Elapsed.TotalSeconds | Should-BeGreaterThan 0.3
+        $sw.Elapsed.TotalSeconds | Should-BeLessThan 1.2
     }
 
     It 'looks again within a second when its workers are processes, whose death signals nothing (#256)' {
