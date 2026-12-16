@@ -8,17 +8,17 @@
     src, schemas, LICENSE and README.md, at its root. git archive writes it from the commit, so two
     builds of one commit give the same bytes and the same SHA-256.
 
-    Run it on a clean checkout of the tag, for example v0.9.1-quindos.1.
+    Run it on a clean checkout of the tag, for example v0.9.1-patched.1.
 
 .PARAMETER Release
-    The fork release, such as quindos.1. The file is PSMutant-<ModuleVersion>-<Release>.zip.
+    The fork release, such as patched.1. The file is PSMutant-<ModuleVersion>-<Release>.zip.
 
 .PARAMETER OutDir
     The folder for the zip and the .sha256 file. Defaults to dist beside the repository root.
 #>
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory)] [ValidatePattern('^quindos\.\d+$')] [string]$Release,
+    [Parameter(Mandatory)] [ValidatePattern('^patched\.\d+$')] [string]$Release,
     [string]$OutDir
 )
 Set-StrictMode -Version Latest
